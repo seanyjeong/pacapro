@@ -229,6 +229,23 @@ async function insertSeasonPayment(conn, payment) {
     }
 }
 
+// 등록이 끝나며 취소된 받은 돈 없는 시즌비를 새 등록 금액으로 다시 연다 — 같은 달 시즌비 청구는 하나뿐이라 새로 넣을 수 없다
+// 지점은 새 청구처럼 비워 지금 학생 지점을 따른다
+async function reopenSeasonPayment(conn, paymentId, payment) {
+    const [result] = await conn.execute(
+        `UPDATE student_payments
+        SET base_amount = ?, discount_amount = 0, additional_amount = ?, final_amount = ?,
+            due_date = ?, payment_status = 'pending', is_prorated = 0, proration_details = NULL,
+            paid_date = NULL, payment_method = NULL, branch_id = NULL, description = ?, recorded_by = ?,
+            notes = CONCAT_WS('\n', NULLIF(notes, ''), '시즌 다시 등록: 취소된 시즌비를 다시 청구')
+        WHERE id = ? AND student_id = ? AND academy_id = ? AND season_id = ? AND payment_type = 'season'
+        AND payment_status = 'cancelled' AND COALESCE(paid_amount, 0) = 0`,
+        [payment.baseAmount, payment.additionalAmount, payment.finalAmount, payment.dueDate,
+            payment.description, payment.recordedBy, paymentId, payment.studentId, payment.academyId, payment.seasonId]
+    );
+    if (result.affectedRows !== 1) throw new Error(`시즌비 청구 ${paymentId} 를 다시 열지 못했습니다`);
+}
+
 async function deleteUnpaidMonthlyPaymentsForSeason(conn, studentId, academyId, season) {
     const policy = season.season_monthly_policy || DEFAULT_SEASON_MONTHLY_POLICY;
     if (policy !== DEFAULT_SEASON_MONTHLY_POLICY) {
@@ -260,9 +277,17 @@ async function deleteUnpaidMonthlyPaymentsForSeason(conn, studentId, academyId, 
  * 4. 시즌 기간 미납 월회비 정리 5. 휴원생이 아니면 비시즌 종강 다음 날~시즌 끝 정규 출결 제거 (시작 전 시즌도)
  * 6. 진행 중 시즌이고 휴원생이 아니면 시즌 출결 배정 (5·6 은 실패해도 등록은 유지, 휴원생은 복귀 때)
  */
-async function applySeasonEnrollment(conn, { season, seasonId, student, studentId, academyId, userId, existingEnrollmentId, plan, input }) {
+async function applySeasonEnrollment(conn, { season, seasonId, student, studentId, academyId, userId, existingEnrollmentId, endedEnrollmentIds = [], reopenPaymentId, plan, input }) {
+    const payment = { ...plan.payment, studentId, academyId, seasonId, recordedBy: userId };
+    // 취소된 시즌비를 먼저 다시 연다 — 못 열면 등록도 바꾸지 않는다(트랜잭션 없음)
+    if (reopenPaymentId) await reopenSeasonPayment(conn, reopenPaymentId, payment);
+
     let enrollmentId = existingEnrollmentId;
     if (!enrollmentId) {
+        // 졸업·퇴원으로 끝난 같은 시즌 등록은 지우고 새로 등록한다(시즌 등록 취소도 등록을 지운다)
+        for (const id of endedEnrollmentIds) {
+            await conn.execute('DELETE FROM student_seasons WHERE id = ? AND student_id = ? AND is_cancelled = 1', [id, studentId]);
+        }
         const [result] = await conn.execute(
             `INSERT INTO student_seasons (
                 student_id,
@@ -308,13 +333,7 @@ async function applySeasonEnrollment(conn, { season, seasonId, student, studentI
         [seasonId, studentId]
     );
 
-    await insertSeasonPayment(conn, {
-        ...plan.payment,
-        studentId,
-        academyId,
-        seasonId,
-        recordedBy: userId
-    });
+    if (!reopenPaymentId) await insertSeasonPayment(conn, payment);
 
     await deleteUnpaidMonthlyPaymentsForSeason(conn, studentId, academyId, season);
 

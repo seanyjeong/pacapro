@@ -302,7 +302,8 @@ export function StudentSeasonsComponent({ studentId, studentType, branchId = nul
     }
   };
 
-  const enrolledSeasonIds = new Set(enrollments.map(e => e.season_id));
+  // 졸업·퇴원으로 끝난(취소된) 등록은 다시 등록할 수 있다
+  const enrolledSeasonIds = new Set(enrollments.filter(e => e.status !== 'cancelled').map(e => e.season_id));
   const availableSeasons = activeSeasons.filter(s => !enrolledSeasonIds.has(s.id) && (!s.branch_id || s.branch_id === branchId));
 
   if (loading) {

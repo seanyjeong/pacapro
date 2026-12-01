@@ -103,12 +103,20 @@ router.post('/:id/enroll', verifyToken, checkPermission('seasons', 'edit'), asyn
         }
 
         const [existing] = await pool.execute(
-            `SELECT id FROM student_seasons
-            WHERE student_id = ? AND season_id = ? AND payment_status != 'cancelled'`,
+            `SELECT id, is_cancelled, payment_status FROM student_seasons
+            WHERE student_id = ? AND season_id = ?`,
             [student_id, seasonId]
         );
 
-        const existingEnrollment = existing[0] || null;
+        const existingEnrollment = existing.find(row => !row.is_cancelled && row.payment_status !== 'cancelled') || null;
+        // 졸업·퇴원으로 끝난 등록(is_cancelled)은 등록으로 보지 않는다 — 다시 등록하면 지우고 새로 등록한다
+        const endedEnrollmentIds = existing.filter(row => row.is_cancelled).map(row => row.id);
+        if (!existingEnrollment && endedEnrollmentIds.length > 0 && ['graduated', 'withdrawn'].includes(student.status)) {
+            return res.status(400).json({
+                error: 'Validation Error',
+                message: '졸업·퇴원한 학생입니다. 먼저 재원으로 바꾼 뒤 시즌에 다시 등록해 주세요.'
+            });
+        }
 
         const plan = planSeasonEnrollment({
             season,
@@ -129,13 +137,18 @@ router.post('/:id/enroll', verifyToken, checkPermission('seasons', 'edit'), asyn
         }
 
         const [existingSeasonPayment] = await pool.execute(
-            `SELECT id FROM student_payments
+            `SELECT id, season_id, payment_status, paid_amount FROM student_payments
              WHERE student_id = ? AND academy_id = ?
              AND \`year_month\` = ? AND payment_type = 'season'`,
             [student_id, req.user.academyId, plan.yearMonth]
         );
 
-        if (existingSeasonPayment.length > 0) {
+        // 이 시즌 등록이 끝나며 취소된 받은 돈 없는 이 시즌 시즌비는 다시 등록할 때 다시 연다(같은 달 시즌비 청구는 하나뿐)
+        const cancelledBill = existingSeasonPayment[0];
+        const reopenPaymentId = !existingEnrollment && endedEnrollmentIds.length > 0 && cancelledBill?.season_id === seasonId
+            && cancelledBill.payment_status === 'cancelled' && Number(cancelledBill.paid_amount) === 0 ? cancelledBill.id : null;
+
+        if (existingSeasonPayment.length > 0 && !reopenPaymentId) {
             return res.status(existingEnrollment ? 400 : 409).json({
                 error: existingEnrollment ? 'Validation Error' : 'Duplicate Payment',
                 message: existingEnrollment
@@ -152,6 +165,8 @@ router.post('/:id/enroll', verifyToken, checkPermission('seasons', 'edit'), asyn
             academyId: req.user.academyId,
             userId: req.user.userId,
             existingEnrollmentId: existingEnrollment?.id,
+            endedEnrollmentIds,
+            reopenPaymentId,
             plan,
             input: {
                 registrationDate: registration_date,
