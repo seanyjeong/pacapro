@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { MoneyInput } from '@/components/ui/money-input';
 import { Switch } from '@/components/ui/switch';
 import { PAY_TYPE_LABELS, type PayInstallment, type PayRuleForm, type PayType } from './pay-rule-types';
-import { formatWon, installmentTotal, nextInstallmentMonth, SLOT_OPTIONS } from './pay-rule-utils';
+import { formatWon, installmentTotal, nextInstallmentMonth, periodMonthCount, SLOT_OPTIONS, splitInstallments } from './pay-rule-utils';
 
 interface PayRuleFormFieldsProps {
   form: PayRuleForm;
@@ -88,10 +88,23 @@ export function PayRuleFormFields({ form, fixedOnly = false, onChange }: PayRule
 function Installments({ form, onChange }: { form: PayRuleForm; onChange: (items: PayInstallment[]) => void }) {
   const total = installmentTotal(form);
   const update = (index: number, patch: Partial<PayInstallment>) => onChange(form.installments.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  const periodMonths = periodMonthCount(form);
+  // 기간에 맞춰 월별, 또는 일시·2~4달 — 시작하는 달부터 똑같이 나눠 채운다(채운 뒤 고칠 수 있다)
+  const splits = [
+    ...(periodMonths > 0 ? [{ label: `기간 월별 (${periodMonths}달)`, count: periodMonths }] : []),
+    { label: '일시', count: 1 }, { label: '2달', count: 2 }, { label: '3달', count: 3 }, { label: '4달', count: 4 },
+  ];
 
   return (
     <Field label="나눠 줄 달과 금액">
       <div className="space-y-2">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="나눠 주기">
+          {splits.map((split) => (
+            <Button key={split.label} type="button" variant="outline" size="sm" disabled={!(form.amount > 0)} onClick={() => onChange(splitInstallments(form, split.count))}>
+              {split.label}
+            </Button>
+          ))}
+        </div>
         {form.installments.map((item, index) => (
           <div key={index} className="flex items-center gap-2">
             <Input aria-label={`${index + 1}번째 지급 달`} type="month" className="min-w-0 flex-1" value={item.pay_year_month} onChange={(event) => update(index, { pay_year_month: event.target.value })} />

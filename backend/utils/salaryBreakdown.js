@@ -39,6 +39,31 @@ function isPaymentOnly(rule) {
     return rule.pay_type === 'fixed_total' && !rule.start_date && !rule.end_date;
 }
 
+// 월급 강사: 날짜 있는 고정급 규칙 기간(시간대 무관)은 고정급이 대신하므로 그 날짜만큼 기본 월급을 날짜로 나눠 뺀다
+function monthlyLines(instructor, rules, yearMonth) {
+    const full = number(instructor.base_salary);
+    const fixed = rules.filter(rule => rule.pay_type === 'fixed_total' && !isPaymentOnly(rule));
+    if (fixed.length === 0) return [{ kind: 'base', label: '기본 월급', amount: full }];
+    const [year, month] = yearMonth.split('-').map(Number);
+    const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const covered = new Map();
+    for (let day = 1; day <= days; day++) {
+        const date = `${yearMonth}-${String(day).padStart(2, '0')}`;
+        const rule = fixed.find(item => (!item.start_date || dateText(item.start_date) <= date) && (!item.end_date || date <= dateText(item.end_date)));
+        if (rule) covered.set(date, rule);
+    }
+    if (covered.size === 0) return [{ kind: 'base', label: '기본 월급', amount: full }];
+    const paidDays = days - covered.size;
+    const lines = [{ kind: 'base', label: `기본 월급 ${won(full)} × ${paidDays}/${days}일`, amount: Math.round(full * paidDays / days) }];
+    for (const rule of fixed) {
+        const dates = [...covered].filter(([, item]) => item === rule).map(([date]) => date);
+        if (dates.length === 0) continue;
+        const name = ruleName(rule);
+        lines.push({ kind: 'excluded', rule_id: rule.id, label: `${name ? `${name} ` : ''}고정급 규칙 적용 ${dates.length}일 (${period(dates)}) 월급 제외`, amount: 0 });
+    }
+    return lines;
+}
+
 function findRule(rules, date, slot) {
     return rules.find(rule => (!rule.start_date || dateText(rule.start_date) <= date)
         && (!rule.end_date || date <= dateText(rule.end_date))
@@ -101,8 +126,10 @@ function ruleLines(rule, attendances) {
 }
 
 // 기본 급여유형대로 센 줄을 더하고 시급 근무 시간을 돌려준다
-function addWorkLines(lines, { instructor, monthly, rest, mode }) {
-    if (monthly || instructor.salary_type === 'mixed') {
+function addWorkLines(lines, { instructor, monthly, rest, mode, rules, yearMonth }) {
+    if (monthly) {
+        lines.push(...monthlyLines(instructor, rules, yearMonth));
+    } else if (instructor.salary_type === 'mixed') {
         lines.push({ kind: 'base', label: '기본 월급', amount: number(instructor.base_salary) });
     }
     if (instructor.salary_type === 'per_class' || instructor.salary_type === 'mixed') lines.push(...classLines(instructor, rest));
@@ -120,11 +147,11 @@ function addWorkLines(lines, { instructor, monthly, rest, mode }) {
  * instructor: 강사 행, attendances: 그 달 출근(present·late), rules: 그 달에 걸리는 규칙(season_name 포함),
  * installments: 그 달 분할 지급액 [{ rule_id, season_name, memo, taxable, amount, sequence, count }]
  */
-function buildBase({ instructor, attendances, rules = [], installments = [], override = null, mode = 'recalc' }) {
+function buildBase({ instructor, attendances, rules = [], installments = [], override = null, mode = 'recalc', yearMonth = null }) {
     const list = attendances.map(att => ({ ...att, date: dateText(att.work_date) }));
     const counts = Object.fromEntries(SLOTS.map(slot => [slot, list.filter(att => att.time_slot === slot).length]));
     const monthly = instructor.salary_type === 'monthly';
-    // 월급 강사는 기본 월급 그대로 두고 분할 지급액만 더한다
+    // 월급 강사는 출근을 규칙으로 나누지 않는다 — 고정급 기간만큼 월급을 빼고(monthlyLines) 분할 지급액을 더한다
     const activeRules = monthly ? [] : rules;
     const byRule = new Map(activeRules.map(rule => [rule.id, []]));
     const rest = [];
@@ -143,7 +170,7 @@ function buildBase({ instructor, attendances, rules = [], installments = [], ove
     } else if (instructor.salary_type === 'mixed' && plainAuto) {
         // 혼합 급여는 출근 체크 때 0원, 재계산 때 계산한다(지금까지와 같음)
     } else {
-        totalHours = addWorkLines(lines, { instructor, monthly, rest, mode });
+        totalHours = addWorkLines(lines, { instructor, monthly, rest, mode, rules: monthly ? rules : [], yearMonth });
         for (const rule of activeRules) lines.push(...ruleLines(rule, byRule.get(rule.id)));
     }
     for (const item of installments) {

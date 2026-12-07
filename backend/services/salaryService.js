@@ -96,7 +96,7 @@ async function computeBase(conn, salary, mode) {
     const attendances = await repo.monthAttendances(conn, salary.instructor_id, salary.year_month);
     const rules = await repo.monthRules(conn, salary.instructor_id, salary.year_month);
     const installments = await repo.monthInstallments(conn, salary.instructor_id, salary.year_month);
-    return buildBase({ instructor: salary, attendances, rules, installments, override: salary.base_override, mode });
+    return buildBase({ instructor: salary, attendances, rules, installments, override: salary.base_override, mode, yearMonth: salary.year_month });
 }
 
 // 출근·단가·규칙으로 기본급부터 다시 계산한다(기본급을 직접 입력해 두었으면 그 금액). mode 를 안 주면 마지막에 계산한 방식

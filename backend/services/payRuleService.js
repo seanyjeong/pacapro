@@ -54,6 +54,11 @@ function ruleInput(body) {
     };
 }
 
+// 월급 강사는 고정급 기간만큼 월급이 빠지므로 끝나는 날이 없으면 그날부터 월급이 계속 0원이 된다
+function assertMonthlyEnd(instructor, rule) {
+    if (instructor.salary_type === 'monthly' && rule.start_date && !rule.end_date) throw invalid('월급 강사의 고정급 규칙은 끝나는 날을 넣어 주세요. 그 기간만큼 기본 월급이 빠집니다.');
+}
+
 async function lockInstructor(conn, instructorId, academyId) {
     const [rows] = await conn.execute(
         'SELECT id, academy_id, salary_type FROM instructors WHERE id = ? AND academy_id = ? AND deleted_at IS NULL FOR UPDATE',
@@ -148,7 +153,8 @@ async function refreshSalaries(conn, instructor, rules) {
 
 async function createRule(conn, { academyId, userId, instructorId, seasonId = null, rule }) {
     const instructor = await lockInstructor(conn, instructorId, academyId);
-    if (instructor.salary_type === 'monthly' && rule.pay_type !== 'fixed_total') throw invalid('월급 강사는 고정급 규칙만 넣을 수 있습니다. 기본 월급은 그대로 지급됩니다.');
+    if (instructor.salary_type === 'monthly' && rule.pay_type !== 'fixed_total') throw invalid('월급 강사는 고정급 규칙만 넣을 수 있습니다. 규칙 기간만큼 기본 월급은 날짜로 나눠 빠집니다.');
+    assertMonthlyEnd(instructor, rule);
     await assertNoOverlap(conn, instructor.id, rule);
     await assertPaidMonthsKept(conn, instructor.id, [], rule.installments);
     const [result] = await conn.execute(
@@ -163,7 +169,8 @@ async function createRule(conn, { academyId, userId, instructorId, seasonId = nu
 async function updateRule(conn, { academyId, ruleId, rule }) {
     const before = await lockRule(conn, ruleId, academyId);
     const instructor = await lockInstructor(conn, before.instructor_id, academyId);
-    if (instructor.salary_type === 'monthly' && rule.pay_type !== 'fixed_total') throw invalid('월급 강사는 고정급 규칙만 넣을 수 있습니다. 기본 월급은 그대로 지급됩니다.');
+    if (instructor.salary_type === 'monthly' && rule.pay_type !== 'fixed_total') throw invalid('월급 강사는 고정급 규칙만 넣을 수 있습니다. 규칙 기간만큼 기본 월급은 날짜로 나눠 빠집니다.');
+    assertMonthlyEnd(instructor, rule);
     await assertNoOverlap(conn, instructor.id, rule, before.id);
     await assertPaidMonthsKept(conn, instructor.id, before.installments, rule.installments);
     await conn.execute(

@@ -146,20 +146,18 @@ run('급여 조정·규칙 — 실제 MySQL 8', () => {
         expect(Number((await salaryOf(YEONYO, '2026-12')).net_salary)).toBe(1500000);
     });
 
-    test('오철민: 월급 1,200,000원·3.3% 그대로, 분할 달에만 +1,500,000원(세금 뗄지 고를 수 있다)', async () => {
-        await november();
-        expect((await post('/rules', season(CHEOLMIN))).status).toBe(201);
-        const nov = await salaryOf(CHEOLMIN, '2026-11');
-        expect([Number(nov.base_amount), Number(nov.tax_amount), Number(nov.net_salary)]).toEqual([1200000, 39600, 1160400]);
-        await attend(CHEOLMIN, '2026-12-02', ['evening']);
-        const dec = await salaryOf(CHEOLMIN, '2026-12');
-        expect([Number(dec.base_amount), Number(dec.tax_amount), Number(dec.net_salary)]).toEqual([2700000, 89100, 2610900]);
-        const { rules: [rule] } = (await request(app).get(`/rules?instructor_id=${CHEOLMIN}`)).body;
-        expect((await request(app).put(`/rules/${rule.id}`).send(season(CHEOLMIN, { taxable: false }))).status).toBe(200);
-        const untaxed = await salaryOf(CHEOLMIN, '2026-12');
-        expect([Number(untaxed.tax_amount), Number(untaxed.net_salary)]).toEqual([39600, 2660400]);
-        // 월급 강사에게 수업당 규칙은 막는다
-        expect((await post('/rules', { instructor_id: CHEOLMIN, pay_type: 'daily', amount: 100000 })).status).toBe(400);
+    test('오철민: 고정급 기간(11/23~)만큼 월급을 날짜로 빼고(11월 22/30일, 12월 0원) 분할 달에 +1,500,000원(세금 뗄지 고른다)', async () => {
+        await november(); expect((await post('/rules', season(CHEOLMIN))).status).toBe(201);
+        const nov = await salaryOf(CHEOLMIN, '2026-11'); expect([Number(nov.base_amount), Number(nov.tax_amount), Number(nov.net_salary)]).toEqual([880000, 29040, 850960]);
+        expect(details(nov).base_lines.map(line => line.label)).toEqual(['기본 월급 1,200,000원 × 22/30일', '정시 시즌 고정급 규칙 적용 8일 (11/23~11/30) 월급 제외']);
+        await attend(CHEOLMIN, '2026-12-02', ['evening']); const dec = await salaryOf(CHEOLMIN, '2026-12');
+        expect([Number(dec.base_amount), Number(dec.tax_amount), Number(dec.net_salary)]).toEqual([1500000, 49500, 1450500]);
+        const { rules: [rule] } = (await request(app).get(`/rules?instructor_id=${CHEOLMIN}`)).body; // 세금 빼고 끝나는 날을 1/29로
+        expect((await request(app).put(`/rules/${rule.id}`).send(season(CHEOLMIN, { taxable: false, end_date: '2027-01-29' }))).status).toBe(200);
+        const untaxed = await salaryOf(CHEOLMIN, '2026-12'); expect([Number(untaxed.tax_amount), Number(untaxed.net_salary)]).toEqual([0, 1500000]);
+        await attend(CHEOLMIN, '2027-01-30', ['evening']); expect(Number((await salaryOf(CHEOLMIN, '2027-01')).base_amount)).toBe(Math.round(1200000 * 2 / 31) + 1500000);
+        // 월급 강사에게 수업당 규칙, 끝나는 날 없는 고정급(월급이 계속 0원이 된다)은 막는다
+        expect([(await post('/rules', { instructor_id: CHEOLMIN, pay_type: 'daily', amount: 100000 })).status, (await post('/rules', season(CHEOLMIN, { start_date: '2027-02-01', end_date: null }))).status]).toEqual([400, 400]);
     });
 
     test('날짜 없이 금액만: 출근 계산은 그대로, 정한 달에 금액만 더한다. 어느 강사든 된다', async () => {
@@ -340,7 +338,8 @@ run('급여 조정·규칙 — 실제 MySQL 8', () => {
             await request(app).delete(`/salaries/${before.id}/adjustments/${added.body.adjustments[0].id}`);
             expect(Number((await salaryOf(id, '2026-11')).net_salary)).toBe(Number(before.net_salary));
             const rule = await post('/rules', season(id, { start_date: '2026-11-29' }));
-            if (id === 502 || id === SEONGJUN) expect(Number((await salaryOf(id, '2026-11')).net_salary)).toBe(Number(before.net_salary));
+            const monthly = { 502: 2333333, [SEONGJUN]: 2500000 }[id]; // 월급 강사는 11/29~30 이틀만큼 월급이 빠진다
+            if (monthly) expect(Number((await salaryOf(id, '2026-11')).base_amount)).toBe(Math.round(monthly * 28 / 30));
             await request(app).delete(`/rules/${rule.body.id}`);
             const after = await salaryOf(id, '2026-11');
             expect([after.base_amount, after.tax_amount, after.net_salary]).toEqual([before.base_amount, before.tax_amount, before.net_salary]);
