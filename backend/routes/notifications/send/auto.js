@@ -27,11 +27,11 @@ const {
     verifyNotificationAutomation,
     decryptApiKey,
     sendAlimtalkSolapi,
-    isValidPhoneNumber,
     decryptStudentArray,
     ENCRYPTION_KEY,
     logger,
 } = require('./_utils');
+const { guardianFirstPhone } = require('../../../utils/guardianPhone');
 
 module.exports = function(router) {
     require('./autoUnpaidToday')(router);
@@ -109,6 +109,8 @@ module.exports = function(router) {
                             s.name,
                             s.phone,
                             s.parent_phone,
+                            s.mother_phone,
+                            s.father_phone,
                             s.trial_dates,
                             s.trial_remaining
                         FROM students s
@@ -116,7 +118,7 @@ module.exports = function(router) {
                         AND s.status = 'trial'
                         AND s.deleted_at IS NULL
                         AND JSON_SEARCH(COALESCE(s.trial_dates, '[]'), 'one', ?, NULL, '$[*].date') IS NOT NULL
-                        AND (s.parent_phone IS NOT NULL OR s.phone IS NOT NULL)`,
+                        AND (s.parent_phone IS NOT NULL OR s.mother_phone IS NOT NULL OR s.father_phone IS NOT NULL OR s.phone IS NOT NULL)`,
                         [academyId, todayStr]
                     );
 
@@ -131,11 +133,8 @@ module.exports = function(router) {
 
                     // 유효한 전화번호 필터링
                     const validRecipients = trialStudents
-                        .map(s => {
-                            const phone = isValidPhoneNumber(s.parent_phone) ? s.parent_phone : s.phone;
-                            return { ...s, effectivePhone: phone };
-                        })
-                        .filter(s => isValidPhoneNumber(s.effectivePhone));
+                        .map(s => ({ ...s, effectivePhone: guardianFirstPhone(s, s.phone) }))
+                        .filter(s => s.effectivePhone);
 
                     if (validRecipients.length === 0) {
                         academyResult.skipped = true;

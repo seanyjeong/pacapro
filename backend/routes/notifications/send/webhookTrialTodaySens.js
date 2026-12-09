@@ -6,12 +6,12 @@ const {
     pool,
     decryptApiKey,
     sendAlimtalk,
-    isValidPhoneNumber,
     decryptStudentArray,
     ENCRYPTION_KEY,
     assertWebhookApiKey,
     logger,
 } = require('./_utils');
+const { guardianFirstPhone } = require('../../../utils/guardianPhone');
 
 module.exports = function(router) {
     router.post('/send-trial-today-auto-sens', async (req, res) => {
@@ -48,7 +48,7 @@ module.exports = function(router) {
                     if (!decryptedSecret) continue;
 
                     const [trialStudentsRaw] = await pool.execute(
-                        `SELECT s.id, s.name, s.phone, s.parent_phone, s.trial_dates
+                        `SELECT s.id, s.name, s.phone, s.parent_phone, s.mother_phone, s.father_phone, s.trial_dates
                          FROM students s
                          WHERE s.academy_id = ?
                            AND s.status = 'trial'
@@ -65,11 +65,9 @@ module.exports = function(router) {
 
                     for (const student of trialStudents) {
                         const studentName = student.name || '';
-                        const parentPhone = student.parent_phone || '';
-                        const studentPhone = student.phone || '';
 
-                        const recipientPhone = parentPhone || studentPhone;
-                        if (!recipientPhone || !isValidPhoneNumber(recipientPhone)) continue;
+                        const recipientPhone = guardianFirstPhone(student, student.phone);
+                        if (!recipientPhone) continue;
 
                         let trialSchedule = '';
                         if (student.trial_dates) {

@@ -56,6 +56,8 @@ function decryptStudentInfo(obj) {
     if (!obj) return obj;
     if (obj.student_name) obj.student_name = decrypt(obj.student_name);
     if (obj.parent_phone) obj.parent_phone = decrypt(obj.parent_phone);
+    if (obj.mother_phone) obj.mother_phone = decrypt(obj.mother_phone);
+    if (obj.father_phone) obj.father_phone = decrypt(obj.father_phone);
     if (obj.student_phone) obj.student_phone = decrypt(obj.student_phone);
     if (obj.phone) obj.phone = decrypt(obj.phone);  // 체험수업 등에서 phone 필드 사용
     if (obj.name) obj.name = decrypt(obj.name);

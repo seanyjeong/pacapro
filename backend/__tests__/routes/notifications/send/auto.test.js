@@ -158,7 +158,7 @@ describe('POST /send-unpaid-today-auto (verifyToken)', () => {
               student_id: 50, student_name: '학생A', parent_phone: '010-1234-5678', student_phone: null,
               class_days: '[1]', payment_due_day: 1 },
             { payment_id: 101, amount: 250000, year_month: '2026-05',
-              student_id: 51, student_name: '학생B', parent_phone: '010-2345-6789', student_phone: null,
+              student_id: 51, student_name: '학생B', parent_phone: null, mother_phone: '010-2345-6789', student_phone: '010-9999-9999',
               class_days: '[1]', payment_due_day: 1 },
         ];
         pool.execute
@@ -204,6 +204,10 @@ describe('POST /send-unpaid-today-auto (verifyToken)', () => {
         expect(existingLogsCall[1]).toEqual([1, 100, 101]);
         // 납부일 문구는 학생 납부일이 먼저(학원 5일 → 학생 1일)
         expect(naverSens.createUnpaidNotificationMessage.mock.calls[0][0].due_date).toBe('1일');
+
+        // 대표 번호가 비어도 어머니 번호가 있으면 학생이 아니라 어머니에게
+        expect(solapi.sendAlimtalkSolapi.mock.calls[0][2].map(m => m.phone)).toEqual(['010-1234-5678', '010-2345-6789']);
+        expect(unpaidQuery).toContain('s.mother_phone IS NOT NULL OR s.father_phone IS NOT NULL');
 
         // ADR-007: sendAlimtalkSolapi 첫 인자 객체 셰이프 보존
         const [solapiConfig] = solapi.sendAlimtalkSolapi.mock.calls[0];

@@ -25,11 +25,11 @@ const {
     sendAlimtalk,
     sendAlimtalkSolapi,
     createUnpaidNotificationMessage,
-    isValidPhoneNumber,
     decryptStudentArray,
     ENCRYPTION_KEY,
     logger,
 } = require('./_utils');
+const { guardianFirstPhone } = require('../../../utils/guardianPhone');
 const { remainingAmountSql, dueUnpaidSql, seasonNoticeReadySql } = require('../../../utils/paymentAmountSql');
 const { noticeDueDay } = require('../../../utils/unpaidNoticeSchedule');
 
@@ -122,6 +122,8 @@ module.exports = function(router) {
                     s.id AS student_id,
                     s.name AS student_name,
                     s.parent_phone,
+                    s.mother_phone,
+                    s.father_phone,
                     s.phone AS student_phone,
                     s.payment_due_day
                 FROM student_payments p
@@ -133,7 +135,7 @@ module.exports = function(router) {
                     AND ${seasonNoticeReadySql('p')}
                     AND ${remainingAmountSql('p')} > 0
                     AND s.status = 'active'
-                    AND (s.parent_phone IS NOT NULL OR s.phone IS NOT NULL)
+                    AND (s.parent_phone IS NOT NULL OR s.mother_phone IS NOT NULL OR s.father_phone IS NOT NULL OR s.phone IS NOT NULL)
                     AND s.deleted_at IS NULL
                     ${branchIds.length ? `AND COALESCE(p.branch_id, s.branch_id, 0) IN (${branchIds.map(() => '?').join(',')})` : ''}`,
                 [req.user.academyId, yearMonth, ...branchIds]
@@ -152,11 +154,8 @@ module.exports = function(router) {
 
             // 유효한 전화번호 필터링 (학부모 전화 우선, 없으면 학생 전화)
             const validRecipients = unpaidPayments
-                .map(p => {
-                    const phone = isValidPhoneNumber(p.parent_phone) ? p.parent_phone : p.student_phone;
-                    return { ...p, effectivePhone: phone };
-                })
-                .filter(p => isValidPhoneNumber(p.effectivePhone));
+                .map(p => ({ ...p, effectivePhone: guardianFirstPhone(p, p.student_phone) }))
+                .filter(p => p.effectivePhone);
 
             if (validRecipients.length === 0) {
                 return res.json({
@@ -326,6 +325,8 @@ module.exports = function(router) {
                     s.id AS student_id,
                     s.name AS student_name,
                     s.parent_phone,
+                    s.mother_phone,
+                    s.father_phone,
                     s.phone AS student_phone,
                     s.payment_due_day
                 FROM student_payments p
@@ -346,12 +347,10 @@ module.exports = function(router) {
 
             const payment = payments[0];
 
-            // 학부모 전화 우선, 없으면 학생 전화 사용
-            const effectivePhone = isValidPhoneNumber(payment.parent_phone)
-                ? payment.parent_phone
-                : payment.student_phone;
+            // 학부모 번호 우선(대표 → 어머니 → 아버지), 하나도 없을 때만 학생 전화
+            const effectivePhone = guardianFirstPhone(payment, payment.student_phone);
 
-            if (!isValidPhoneNumber(effectivePhone)) {
+            if (!effectivePhone) {
                 return res.status(400).json({
                     error: 'Validation Error',
                     message: '학부모 또는 학생의 유효한 전화번호가 없습니다.'

@@ -6,12 +6,12 @@ const {
     pool,
     decryptApiKey,
     sendAlimtalk,
-    isValidPhoneNumber,
     decryptStudentArray,
     ENCRYPTION_KEY,
     assertWebhookApiKey,
     logger,
 } = require('./_utils');
+const { guardianFirstPhone } = require('../../../utils/guardianPhone');
 const { remainingAmountSql, dueUnpaidSql, seasonNoticeReadySql } = require('../../../utils/paymentAmountSql');
 const { noticeDueDay, unpaidNoticeKind } = require('../../../utils/unpaidNoticeSchedule');
 
@@ -61,7 +61,7 @@ module.exports = function(router) {
                     }
 
                     const [unpaidStudentsRaw] = await pool.execute(
-                        `SELECT DISTINCT s.id, s.name, s.phone, s.parent_phone, s.class_days, s.payment_due_day,
+                        `SELECT DISTINCT s.id, s.name, s.phone, s.parent_phone, s.mother_phone, s.father_phone, s.class_days, s.payment_due_day,
                                 p.id as payment_id,
                                 ${remainingAmountSql('p')} as amount,
                                 COALESCE(p.paid_amount, 0) as paid_amount,
@@ -84,7 +84,7 @@ module.exports = function(router) {
                                JSON_CONTAINS(COALESCE(s.class_days, '[]'), CAST(? AS JSON))
                                OR JSON_CONTAINS(COALESCE(s.class_days, '[]'), CAST(? AS JSON))
                            )
-                           AND (s.parent_phone IS NOT NULL OR s.phone IS NOT NULL)
+                           AND (s.parent_phone IS NOT NULL OR s.mother_phone IS NOT NULL OR s.father_phone IS NOT NULL OR s.phone IS NOT NULL)
                          ORDER BY s.name`,
                         [setting.academy_id, yearMonth, JSON.stringify(dayOfWeek), JSON.stringify({day: dayOfWeek})]
                     );
@@ -105,11 +105,9 @@ module.exports = function(router) {
 
                     for (const student of unpaidStudents) {
                         const studentName = student.name || '';
-                        const studentPhone = student.phone || '';
-                        const parentPhone = student.parent_phone || '';
-                        const recipientPhone = isValidPhoneNumber(parentPhone) ? parentPhone : studentPhone;
+                        const recipientPhone = guardianFirstPhone(student, student.phone);
 
-                        if (!recipientPhone || !isValidPhoneNumber(recipientPhone)) {
+                        if (!recipientPhone) {
                             logger.info(`[SENS 자동발송] ${studentName}: 유효한 전화번호 없음`);
                             continue;
                         }

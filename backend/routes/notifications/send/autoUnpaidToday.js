@@ -8,11 +8,11 @@ const {
     decryptApiKey,
     sendAlimtalkSolapi,
     createUnpaidNotificationMessage,
-    isValidPhoneNumber,
     decryptStudentArray,
     ENCRYPTION_KEY,
     logger,
 } = require('./_utils');
+const { guardianFirstPhone } = require('../../../utils/guardianPhone');
 const { remainingAmountSql, dueUnpaidSql, seasonNoticeReadySql } = require('../../../utils/paymentAmountSql');
 const { noticeDueDay, unpaidNoticeKind } = require('../../../utils/unpaidNoticeSchedule');
 
@@ -82,6 +82,8 @@ module.exports = function(router) {
                             s.id AS student_id,
                             s.name AS student_name,
                             s.parent_phone,
+                            s.mother_phone,
+                            s.father_phone,
                             s.phone AS student_phone,
                             s.class_days,
                             s.payment_due_day
@@ -99,7 +101,7 @@ module.exports = function(router) {
                             JSON_CONTAINS(COALESCE(s.class_days, '[]'), CAST(? AS JSON))
                             OR JSON_CONTAINS(COALESCE(s.class_days, '[]'), CAST(? AS JSON))
                         )
-                        AND (s.parent_phone IS NOT NULL OR s.phone IS NOT NULL)
+                        AND (s.parent_phone IS NOT NULL OR s.mother_phone IS NOT NULL OR s.father_phone IS NOT NULL OR s.phone IS NOT NULL)
                         ORDER BY s.name ASC`,
                         [academyId, yearMonth, JSON.stringify(dayOfWeek), JSON.stringify({day: dayOfWeek})]
                     );
@@ -121,11 +123,8 @@ module.exports = function(router) {
                             }
                             return true;
                         })
-                        .map(p => {
-                            const phone = isValidPhoneNumber(p.parent_phone) ? p.parent_phone : p.student_phone;
-                            return { ...p, effectivePhone: phone };
-                        })
-                        .filter(p => isValidPhoneNumber(p.effectivePhone));
+                        .map(p => ({ ...p, effectivePhone: guardianFirstPhone(p, p.student_phone) }))
+                        .filter(p => p.effectivePhone);
 
                     if (validRecipients.length === 0) {
                         academyResult.skipped = true;
