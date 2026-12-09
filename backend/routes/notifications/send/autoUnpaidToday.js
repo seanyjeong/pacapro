@@ -14,6 +14,7 @@ const {
     logger,
 } = require('./_utils');
 const { remainingAmountSql, dueUnpaidSql, seasonNoticeReadySql } = require('../../../utils/paymentAmountSql');
+const { noticeDueDay, unpaidNoticeKind } = require('../../../utils/unpaidNoticeSchedule');
 
 module.exports = function(router) {
     router.post('/send-unpaid-today-auto', verifyNotificationAutomation, async (req, res) => {
@@ -25,6 +26,7 @@ module.exports = function(router) {
             const year = koreaTime.getFullYear();
             const month = koreaTime.getMonth() + 1;
             const yearMonth = `${year}-${String(month).padStart(2, '0')}`;
+            const today = `${yearMonth}-${String(koreaTime.getDate()).padStart(2, '0')}`;
             const dayNames = ['일','월','화','수','목','금','토'];
 
             const [academySettings] = await pool.execute(
@@ -81,7 +83,8 @@ module.exports = function(router) {
                             s.name AS student_name,
                             s.parent_phone,
                             s.phone AS student_phone,
-                            s.class_days
+                            s.class_days,
+                            s.payment_due_day
                         FROM student_payments p
                         JOIN students s ON p.student_id = s.id
                         WHERE p.academy_id = ?
@@ -110,7 +113,6 @@ module.exports = function(router) {
                         continue;
                     }
 
-                    const dueDayText = `${setting.tuition_due_day || 1}일`;
                     const validRecipients = unpaidPayments
                         .filter(p => {
                             if (!p.payment_id) {
@@ -134,19 +136,25 @@ module.exports = function(router) {
 
                     logger.info(`[솔라피 자동발송] ${setting.academy_name}: 발송 대상 ${validRecipients.length}명 - ${validRecipients.map(p => `${p.student_id}(pid:${p.payment_id})`).join(', ')}`);
 
-                    const studentIds = validRecipients.map(p => p.student_id);
-                    const idPlaceholders = studentIds.map(() => '?').join(',');
+                    const paymentIds = validRecipients.map(p => p.payment_id);
+                    const idPlaceholders = paymentIds.map(() => '?').join(',');
                     const [existingLogs] = await pool.execute(
-                        `SELECT DISTINCT student_id FROM notification_logs
-                         WHERE academy_id = ? AND student_id IN (${idPlaceholders})
-                         AND YEAR(sent_at) = ? AND MONTH(sent_at) = ?
-                         AND status = 'sent'`,
-                        [academyId, ...studentIds, year, month]
+                        `SELECT payment_id, DATEDIFF(NOW(), MAX(sent_at)) AS days_since_sent FROM notification_logs
+                         WHERE academy_id = ? AND payment_id IN (${idPlaceholders})
+                         AND status = 'sent'
+                         GROUP BY payment_id`,
+                        [academyId, ...paymentIds]
                     );
-                    const studentsWithPriorNotification = new Set(existingLogs.map(l => l.student_id));
+                    const daysSinceSent = new Map(existingLogs.map(l => [l.payment_id, l.days_since_sent]));
 
-                    const firstTimeRecipients = validRecipients.filter(p => !studentsWithPriorNotification.has(p.student_id));
-                    const repeatRecipients = validRecipients.filter(p => studentsWithPriorNotification.has(p.student_id));
+                    // 학생 납부일 기준 — 납부 안내는 한 번, 미납 알림은 납부일 지나고 주 1회
+                    const scheduled = validRecipients.map(p => {
+                        const dueDay = noticeDueDay(p.payment_due_day, setting.tuition_due_day);
+                        const kind = unpaidNoticeKind({ today, dueDay, classDays: p.class_days, daysSinceSent: daysSinceSent.get(p.payment_id) ?? null });
+                        return { ...p, dueDayText: `${dueDay}일`, kind };
+                    });
+                    const firstTimeRecipients = scheduled.filter(p => p.kind === 'notice');
+                    const repeatRecipients = scheduled.filter(p => p.kind === 'overdue');
                     const noticeTemplateContent = setting.solapi_template_content || setting.template_content;
                     const noticeTemplateCode = setting.solapi_template_id;
                     const overdueTemplateContent = setting.solapi_overdue_template_content || noticeTemplateContent;
@@ -161,7 +169,7 @@ module.exports = function(router) {
                                 {
                                     month: monthFromYearMonth,
                                     amount: p.amount,
-                                    due_date: dueDayText
+                                    due_date: p.dueDayText
                                 },
                                 { name: p.student_name },
                                 { name: setting.academy_name || '', phone: setting.academy_phone || '' },

@@ -31,6 +31,7 @@ const {
     logger,
 } = require('./_utils');
 const { remainingAmountSql, dueUnpaidSql, seasonNoticeReadySql } = require('../../../utils/paymentAmountSql');
+const { noticeDueDay } = require('../../../utils/unpaidNoticeSchedule');
 
 module.exports = function(router) {
 
@@ -110,10 +111,6 @@ module.exports = function(router) {
                 [req.user.academyId]
             );
 
-            // 납부일 문자열 생성
-            const dueDay = academy[0]?.tuition_due_day || 1;
-            const dueDayText = `${dueDay}일`;
-
             // 미납자 조회 (학부모 전화 또는 학생 전화가 있는 경우)
             const yearMonth = `${year}-${String(month).padStart(2, '0')}`;
             const [unpaidPaymentsRaw] = await pool.execute(
@@ -125,7 +122,8 @@ module.exports = function(router) {
                     s.id AS student_id,
                     s.name AS student_name,
                     s.parent_phone,
-                    s.phone AS student_phone
+                    s.phone AS student_phone,
+                    s.payment_due_day
                 FROM student_payments p
                 JOIN students s ON p.student_id = s.id
                 WHERE p.academy_id = ?
@@ -182,7 +180,7 @@ module.exports = function(router) {
                     {
                         month: month.toString(),
                         amount: p.amount,
-                        due_date: dueDayText
+                        due_date: `${noticeDueDay(p.payment_due_day, academy[0]?.tuition_due_day)}일`
                     },
                     { name: p.student_name },
                     { name: academy[0]?.name || '', phone: academy[0]?.phone || '' },
@@ -328,7 +326,8 @@ module.exports = function(router) {
                     s.id AS student_id,
                     s.name AS student_name,
                     s.parent_phone,
-                    s.phone AS student_phone
+                    s.phone AS student_phone,
+                    s.payment_due_day
                 FROM student_payments p
                 JOIN students s ON p.student_id = s.id
                 WHERE p.id = ? AND p.academy_id = ? AND s.status = 'active'`,
@@ -368,9 +367,8 @@ module.exports = function(router) {
                 [req.user.academyId]
             );
 
-            // 납부일 문자열 생성
-            const dueDay = academy[0]?.tuition_due_day || 1;
-            const dueDayText = `${dueDay}일`;
+            // 납부일 문자열 생성 — 학생 납부일이 먼저
+            const dueDayText = `${noticeDueDay(payment.payment_due_day, academy[0]?.tuition_due_day)}일`;
 
             // 서비스 타입에 따라 템플릿 선택
             const templateContent = serviceType === 'solapi'

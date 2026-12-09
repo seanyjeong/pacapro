@@ -153,8 +153,8 @@ describe('POST /send-unpaid-today-auto-sens (X-API-Key)', () => {
             }]])
             .mockResolvedValueOnce([[
                 { id: 50, name: '학생A', phone: null, parent_phone: '010-1234-5678',
-                  class_days: '[1]', payment_id: 100, amount: 200000, year_month: '2026-05',
-                  sent_count: 0 },
+                  class_days: '[1]', payment_due_day: 1, payment_id: 100, amount: 200000, year_month: '2026-05',
+                  days_since_sent: null },
             ]])
             .mockResolvedValueOnce([{ insertId: 999 }]); // INSERT log
 

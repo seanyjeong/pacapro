@@ -13,6 +13,7 @@ const {
     logger,
 } = require('./_utils');
 const { remainingAmountSql, dueUnpaidSql, seasonNoticeReadySql } = require('../../../utils/paymentAmountSql');
+const { noticeDueDay, unpaidNoticeKind } = require('../../../utils/unpaidNoticeSchedule');
 
 module.exports = function(router) {
     router.post('/send-unpaid-today-auto-sens', async (req, res) => {
@@ -24,14 +25,17 @@ module.exports = function(router) {
             const currentHour = koreaTime.getHours();
             const dayOfWeek = koreaTime.getDay();
             const yearMonth = `${koreaTime.getFullYear()}-${String(koreaTime.getMonth() + 1).padStart(2, '0')}`;
+            const today = `${yearMonth}-${String(koreaTime.getDate()).padStart(2, '0')}`;
             const dayNames = ['일', '월', '화', '수', '목', '금', '토'];
 
             logger.info(`[SENS 자동발송] 시작 - ${koreaTime.toISOString()}, 현재 시간: ${currentHour}시, 오늘: ${dayNames[dayOfWeek]}요일`);
 
             const [academySettings] = await pool.execute(
-                `SELECT ns.*, a.name as academy_name, a.phone as academy_phone
+                `SELECT ns.*, a.name as academy_name, a.phone as academy_phone,
+                        COALESCE(ast.tuition_due_day, 1) as tuition_due_day
                  FROM notification_settings ns
                  JOIN academies a ON ns.academy_id = a.id
+                 LEFT JOIN academy_settings ast ON ns.academy_id = ast.academy_id
                  WHERE ns.service_type = 'sens'
                  AND ns.is_enabled = 1
                  AND ns.sens_auto_enabled = 1
@@ -57,15 +61,15 @@ module.exports = function(router) {
                     }
 
                     const [unpaidStudentsRaw] = await pool.execute(
-                        `SELECT DISTINCT s.id, s.name, s.phone, s.parent_phone, s.class_days,
+                        `SELECT DISTINCT s.id, s.name, s.phone, s.parent_phone, s.class_days, s.payment_due_day,
                                 p.id as payment_id,
                                 ${remainingAmountSql('p')} as amount,
                                 COALESCE(p.paid_amount, 0) as paid_amount,
                                 p.year_month,
-                                (SELECT COUNT(*) FROM notification_logs nl
+                                (SELECT DATEDIFF(NOW(), MAX(nl.sent_at)) FROM notification_logs nl
                                  WHERE nl.academy_id = s.academy_id
                                    AND nl.payment_id = p.id
-                                   AND nl.status = 'sent') as sent_count
+                                   AND nl.status = 'sent') as days_since_sent
                          FROM students s
                          JOIN student_payments p ON s.id = p.student_id
                          WHERE s.academy_id = ?
@@ -110,7 +114,15 @@ module.exports = function(router) {
                             continue;
                         }
 
-                        const isFirstSend = student.sent_count === 0;
+                        // 학생 납부일 기준 — 납부 안내는 한 번, 미납 알림은 납부일 지나고 주 1회
+                        const kind = unpaidNoticeKind({
+                            today,
+                            dueDay: noticeDueDay(student.payment_due_day, setting.tuition_due_day),
+                            classDays: student.class_days,
+                            daysSinceSent: student.days_since_sent ?? null
+                        });
+                        if (!kind) continue;
+                        const isFirstSend = kind === 'notice';
                         let templateCode, templateContent, templateButtons;
 
                         if (isFirstSend) {

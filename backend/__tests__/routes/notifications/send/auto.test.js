@@ -152,14 +152,14 @@ describe('POST /send-unpaid-today-auto (verifyToken)', () => {
         expect(res.body.results[0].error).toBe('솔라피 API Secret 복호화 실패');
     });
 
-    test('200 — 미납자 발송 + ADR-016 IN 절 자리표시자 명시 전개 (existingLogs)', async () => {
+    test('200 — 미납자 발송 + ADR-016 IN 절 자리표시자 명시 전개 (existingLogs, 청구별)', async () => {
         const studentRows = [
             { payment_id: 100, amount: 200000, year_month: '2026-05',
               student_id: 50, student_name: '학생A', parent_phone: '010-1234-5678', student_phone: null,
-              class_days: '[1]' },
+              class_days: '[1]', payment_due_day: 1 },
             { payment_id: 101, amount: 250000, year_month: '2026-05',
               student_id: 51, student_name: '학생B', parent_phone: '010-2345-6789', student_phone: null,
-              class_days: '[1]' },
+              class_days: '[1]', payment_due_day: 1 },
         ];
         pool.execute
             .mockResolvedValueOnce([[{
@@ -196,15 +196,14 @@ describe('POST /send-unpaid-today-auto (verifyToken)', () => {
 
         // ADR-016: existingLogs SELECT 의 IN 절 자리표시자 명시 전개
         const existingLogsCall = pool.execute.mock.calls.find(c =>
-            c[0].includes('SELECT DISTINCT student_id FROM notification_logs')
+            c[0].includes('DATEDIFF(NOW(), MAX(sent_at)) AS days_since_sent FROM notification_logs')
         );
         expect(existingLogsCall).toBeDefined();
-        expect(existingLogsCall[0]).toMatch(/student_id IN \(\?,\?\)/);
-        // params spread: [academyId, ...studentIds(2건), year, month] = 5
-        expect(existingLogsCall[1]).toHaveLength(5);
-        expect(existingLogsCall[1][0]).toBe(1);  // academyId
-        expect(existingLogsCall[1][1]).toBe(50); // student_id #1
-        expect(existingLogsCall[1][2]).toBe(51); // student_id #2
+        expect(existingLogsCall[0]).toMatch(/payment_id IN \(\?,\?\)/);
+        // params spread: [academyId, ...paymentIds(2건)] = 3
+        expect(existingLogsCall[1]).toEqual([1, 100, 101]);
+        // 납부일 문구는 학생 납부일이 먼저(학원 5일 → 학생 1일)
+        expect(naverSens.createUnpaidNotificationMessage.mock.calls[0][0].due_date).toBe('1일');
 
         // ADR-007: sendAlimtalkSolapi 첫 인자 객체 셰이프 보존
         const [solapiConfig] = solapi.sendAlimtalkSolapi.mock.calls[0];
